@@ -47,10 +47,16 @@ def scope(row):
     return row["document"], row["version"], row["section"]
 
 
-def rank(records, question, anchors, limit):
+def rank_traced(records, question, anchors, limit):
+    """Rank records and return per-reference evidence provenance.
+
+    The trace's ``independent`` flag is true when the selected sentence or its
+    containing record has direct lexical overlap with the question.  A result
+    that only has anchor-context recall is part of the continuation chain.
+    """
     words = set(terms(question))
     if not words:
-        return []
+        return [], []
     collection = []
     density = Counter()
     for row in records:
@@ -78,21 +84,32 @@ def rank(records, question, anchors, limit):
         if not candidates_here:
             continue
         best = min(candidates_here, key=lambda item: (-item[0], -item[1], item[2]))
-        _, bonus, start, quote = best
+        relevance, bonus, start, quote = best
         score = direct + bonus + (min(1.5, 0.2 * len(scoped_context)) if scoped_context else 0)
-        candidates.append((score, row, start, quote))
+        candidates.append((score, row, start, quote, relevance, direct))
     candidates.sort(key=lambda item: (-item[0], scope(item[1]), item[2]))
     refs = []
+    traces = []
     used = set()
-    for _, row, start, quote in candidates:
+    for _, row, start, quote, relevance, direct in candidates:
         normalized = unicodedata.normalize("NFKC", quote).casefold()
         if normalized in used:
             continue
         used.add(normalized)
         refs.append(reference(row, start, quote))
+        traces.append({
+            "scope": scope(row),
+            "relevance": relevance,
+            "row_direct": direct,
+            "independent": bool(relevance > 0 or direct > 0),
+        })
         if len(refs) == limit:
             break
-    return refs
+    return refs, traces
+
+
+def rank(records, question, anchors, limit):
+    return rank_traced(records, question, anchors, limit)[0]
 
 
 def reconstructed(row, stored):
